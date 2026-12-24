@@ -136,3 +136,18 @@ test("passes extend each other and sample data loads", async () => {
   assert.ok(p.ok);
   assert.equal((await P.lotsWithSpace(q)).find((l) => l.name === "Market Lot")!.free, 0);
 });
+
+test("the bill stands still at the exit, but not for a car that goes back to park", async () => {
+  const lot = await makeLot(2);
+  await go(lot, "entry", "KA01HH0001", 0);
+  assert.equal((await go(lot, "exit", "KA01HH0001", 59)).due, 4000);
+  await go(lot, "entry", "KA01HH0002", 65); // time passes
+  assert.equal((await P.parkingDue(q, "KA01HH0001", lot)).amount, 4000);
+  assert.equal((await go(lot, "exit", "KA01HH0001", 66)).due, 4000);
+  await go(lot, "exit", "KA01HH0002", 130);
+  const { parking, amount } = await P.parkingDue(q, "KA01HH0001", lot);
+  assert.equal(amount, 12000);
+  await tx(async (q) => P.settle(q, await P.newPayment(q, { kind: "parking", parkingId: parking.id, amount }), "test", null));
+  assert.equal((await q("select status from parkings where id = $1", [parking.id]))[0].status, "active", "paid, but not at the barrier");
+  assert.equal((await go(lot, "exit", "KA01HH0001", 135)).result, "left");
+});

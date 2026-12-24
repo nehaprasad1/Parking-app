@@ -9,9 +9,10 @@ export async function createOrder(amount: number, receipt: string): Promise<stri
     method: "POST",
     headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
     body: JSON.stringify({ amount, currency: "INR", receipt: receipt.slice(0, 40) }),
-  });
-  if (!r.ok) {
-    console.error("Razorpay order failed", r.status, await r.text());
+    signal: AbortSignal.timeout(10_000),
+  }).catch((e) => void console.error("Razorpay could not be reached:", e.cause?.code ?? e.name));
+  if (!r?.ok) {
+    if (r) console.error("Razorpay order failed", r.status, await r.text());
     throw new UserError("Online payment is not working right now. Try again, or pay the guard.");
   }
   return (await r.json()).id;

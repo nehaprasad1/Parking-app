@@ -79,10 +79,14 @@ export async function reserve(q: Q, userId: number, vehicleId: number, lotId: nu
     [lotId, spot, v.plate, userId, v.id, mins(now, HOLD_MIN), lot.rate_paise, lot.day_cap_paise, lot.grace_min]);
 }
 
+/** While a car waits at the exit its bill stands still. After 15 minutes we assume it went back to park. */
+const atExit = (p: Row, now: Date): Date | null =>
+  p.waiting_at && now.getTime() - p.waiting_at.getTime() <= EXIT_WINDOW_MIN * 60_000 ? p.waiting_at : null;
+
 export async function bill(q: Q, p: Row, now: Date) {
   const passes = p.vehicle_id
     ? await q<Period>("select starts_at, ends_at from passes where vehicle_id = $1", [p.vehicle_id]) : [];
-  const total = p.entered_at ? charge(p as unknown as Rate, p.entered_at, p.exited_at ?? now, passes) : 0;
+  const total = p.entered_at ? charge(p as unknown as Rate, p.entered_at, p.exited_at ?? atExit(p, now) ?? now, passes) : 0;
   return { total, due: p.status === "active" ? due(total, p.paid_paise, p.exit_by, now) : 0 };
 }
 
@@ -156,7 +160,7 @@ export async function gate(q: Q, input: GateInput): Promise<GateResult> {
   if (visit?.status !== "active") return save("no_entry", "No entry was recorded for this plate.", true);
   const b = await bill(q, visit, now);
   if (b.due > 0) {
-    await q("update parkings set waiting_at = $2 where id = $1", [visit.id, now]);
+    await q("update parkings set waiting_at = $2 where id = $1", [visit.id, atExit(visit, now) ?? now]);
     return save("unpaid", "Payment is needed before the barrier opens.", false, { due: b.due });
   }
   await finish(q, visit, now);
@@ -215,7 +219,7 @@ export async function settle(q: Q, paymentId: string, method: string, reference:
   const now = lotNow(await lockLot(q, p.lot_id));
   const [v] = await q("update parkings set paid_paise = paid_paise + $2, exit_by = $3 where id = $1 returning *",
     [pay.parking_id, pay.amount_paise, mins(now, EXIT_WINDOW_MIN)]);
-  if (v.status === "active" && v.waiting_at) await finish(q, v, now); // already at the barrier
+  if (v.status === "active" && atExit(v, now)) await finish(q, v, now); // already at the barrier
 }
 
 // ---- Staff
